@@ -1,0 +1,527 @@
+=========================================================================
+  SCRIPT DE BASE DE DATOS - METAMORFOSIS CONTROL
+  Sistema de Administracion Integral de Gimnasio con RFID
+  Motor: PostgreSQL
+  Version: 1.0
+=========================================================================
+
+-- =========================================================================
+-- CREACION DE LA BASE DE DATOS
+-- =========================================================================
+
+DROP DATABASE IF EXISTS metamorfosis_db;
+CREATE DATABASE metamorfosis_db
+    WITH
+    ENCODING 'UTF8'
+    LC_COLLATE = 'Spanish_Spain.1252'
+    LC_CTYPE = 'Spanish_Spain.1252';
+
+\c metamorfosis_db;
+
+-- =========================================================================
+-- ESQUEMA PUBLIC
+-- =========================================================================
+
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
+SET client_encoding = 'UTF8';
+SET standard_conforming_strings = on;
+SET default_tablespace = '';
+SET default_table_access_method = heap;
+
+-- =========================================================================
+-- 1. TABLA: roles
+-- =========================================================================
+
+CREATE TABLE roles (
+    id SERIAL PRIMARY KEY,
+    nombre VARCHAR(50) NOT NULL UNIQUE,
+    descripcion TEXT,
+    activo BOOLEAN NOT NULL DEFAULT true,
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- =========================================================================
+-- 2. TABLA: usuarios
+-- =========================================================================
+
+CREATE TABLE usuarios (
+    id SERIAL PRIMARY KEY,
+    nombre VARCHAR(150) NOT NULL,
+    email VARCHAR(150) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    rol_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE RESTRICT,
+    activo BOOLEAN NOT NULL DEFAULT true,
+    turno VARCHAR(50),
+    ultimo_acceso TIMESTAMP,
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    actualizado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_usuarios_email ON usuarios(email);
+CREATE INDEX idx_usuarios_rol_id ON usuarios(rol_id);
+
+-- =========================================================================
+-- 3. TABLA: socios
+-- =========================================================================
+
+CREATE TABLE socios (
+    id SERIAL PRIMARY KEY,
+    nombre VARCHAR(150) NOT NULL,
+    email VARCHAR(150) UNIQUE,
+    telefono VARCHAR(20),
+    direccion TEXT,
+    fecha_nacimiento DATE,
+    genero VARCHAR(20),
+    documento_identidad VARCHAR(30) UNIQUE,
+    foto_url VARCHAR(255),
+    avatar VARCHAR(5),
+    estado VARCHAR(20) NOT NULL DEFAULT 'Activo',
+    visitas INTEGER NOT NULL DEFAULT 0,
+    ultimo_acceso TIMESTAMP,
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    actualizado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_socio_estado CHECK (estado IN ('Activo', 'Vencido', 'Suspendido'))
+);
+
+CREATE INDEX idx_socios_estado ON socios(estado);
+CREATE INDEX idx_socios_nombre ON socios(nombre);
+
+-- =========================================================================
+-- 4. TABLA: tarjetas_rfid
+-- =========================================================================
+
+CREATE TABLE tarjetas_rfid (
+    id SERIAL PRIMARY KEY,
+    uid VARCHAR(50) NOT NULL UNIQUE,
+    codigo VARCHAR(20) NOT NULL UNIQUE,
+    socio_id INTEGER UNIQUE REFERENCES socios(id) ON DELETE SET NULL,
+    activa BOOLEAN NOT NULL DEFAULT true,
+    asignada_en TIMESTAMP,
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_tarjetas_rfid_uid ON tarjetas_rfid(uid);
+CREATE INDEX idx_tarjetas_rfid_socio_id ON tarjetas_rfid(socio_id);
+
+-- =========================================================================
+-- 5. TABLA: membresias (planes)
+-- =========================================================================
+
+CREATE TABLE membresias (
+    id SERIAL PRIMARY KEY,
+    nombre VARCHAR(100) NOT NULL,
+    descripcion TEXT,
+    precio DECIMAL(10,2) NOT NULL,
+    duracion_dias INTEGER NOT NULL,
+    estado VARCHAR(20) NOT NULL DEFAULT 'Activo',
+    renovaciones INTEGER NOT NULL DEFAULT 0,
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    actualizado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_membresia_estado CHECK (estado IN ('Activo', 'Revision', 'Inactivo')),
+    CONSTRAINT chk_membresia_precio CHECK (precio > 0),
+    CONSTRAINT chk_membresia_duracion CHECK (duracion_dias > 0)
+);
+
+-- =========================================================================
+-- 6. TABLA: socio_membresia (asignacion socio-plan con vigencia)
+-- =========================================================================
+
+CREATE TABLE socio_membresia (
+    id SERIAL PRIMARY KEY,
+    socio_id INTEGER NOT NULL REFERENCES socios(id) ON DELETE CASCADE,
+    membresia_id INTEGER NOT NULL REFERENCES membresias(id) ON DELETE RESTRICT,
+    fecha_inicio DATE NOT NULL,
+    fecha_fin DATE NOT NULL,
+    estado VARCHAR(20) NOT NULL DEFAULT 'Activa',
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_socio_membresia_estado CHECK (estado IN ('Activa', 'Vencida', 'Cancelada')),
+    CONSTRAINT chk_fechas CHECK (fecha_fin > fecha_inicio)
+);
+
+CREATE INDEX idx_socio_membresia_socio_id ON socio_membresia(socio_id);
+CREATE INDEX idx_socio_membresia_estado ON socio_membresia(estado);
+CREATE INDEX idx_socio_membresia_fechas ON socio_membresia(fecha_inicio, fecha_fin);
+
+-- =========================================================================
+-- 7. TABLA: pagos
+-- =========================================================================
+
+CREATE TABLE pagos (
+    id SERIAL PRIMARY KEY,
+    socio_id INTEGER NOT NULL REFERENCES socios(id) ON DELETE CASCADE,
+    socio_membresia_id INTEGER NOT NULL REFERENCES socio_membresia(id) ON DELETE RESTRICT,
+    monto DECIMAL(10,2) NOT NULL,
+    metodo_pago VARCHAR(50) NOT NULL DEFAULT 'Efectivo',
+    fecha_pago DATE NOT NULL DEFAULT CURRENT_DATE,
+    referencia VARCHAR(100),
+    estado VARCHAR(20) NOT NULL DEFAULT 'Completado',
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_pago_estado CHECK (estado IN ('Completado', 'Pendiente', 'Reembolsado', 'Cancelado')),
+    CONSTRAINT chk_pago_monto CHECK (monto > 0)
+);
+
+CREATE INDEX idx_pagos_socio_id ON pagos(socio_id);
+CREATE INDEX idx_pagos_fecha ON pagos(fecha_pago);
+CREATE INDEX idx_pagos_estado ON pagos(estado);
+
+-- =========================================================================
+-- 8. TABLA: asistencias
+-- =========================================================================
+
+CREATE TABLE asistencias (
+    id SERIAL PRIMARY KEY,
+    socio_id INTEGER NOT NULL REFERENCES socios(id) ON DELETE CASCADE,
+    tarjeta_rfid_id INTEGER REFERENCES tarjetas_rfid(id) ON DELETE SET NULL,
+    fecha DATE NOT NULL DEFAULT CURRENT_DATE,
+    hora_ingreso TIME NOT NULL,
+    resultado VARCHAR(20) NOT NULL,
+    motivo VARCHAR(255),
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_asistencia_resultado CHECK (resultado IN ('Permitido', 'Denegado'))
+);
+
+CREATE INDEX idx_asistencias_fecha ON asistencias(fecha);
+CREATE INDEX idx_asistencias_socio_id ON asistencias(socio_id);
+CREATE INDEX idx_asistencias_fecha_hora ON asistencias(fecha, hora_ingreso);
+CREATE INDEX idx_asistencias_resultado ON asistencias(resultado);
+
+-- =========================================================================
+-- 9. TABLA: configuracion
+-- =========================================================================
+
+CREATE TABLE configuracion (
+    id SERIAL PRIMARY KEY,
+    clave VARCHAR(100) NOT NULL UNIQUE,
+    valor TEXT NOT NULL,
+    descripcion TEXT,
+    actualizado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- =========================================================================
+-- 10. TABLA: bitacora
+-- =========================================================================
+
+CREATE TABLE bitacora (
+    id SERIAL PRIMARY KEY,
+    usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+    accion VARCHAR(100) NOT NULL,
+    entidad VARCHAR(50),
+    entidad_id INTEGER,
+    detalle TEXT,
+    direccion_ip VARCHAR(50),
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_bitacora_usuario_id ON bitacora(usuario_id);
+CREATE INDEX idx_bitacora_creado_en ON bitacora(creado_en);
+CREATE INDEX idx_bitacora_accion ON bitacora(accion);
+
+-- =========================================================================
+-- 11. TABLA: reportes_cache (reportes pre-generados)
+-- =========================================================================
+
+CREATE TABLE reportes_cache (
+    id SERIAL PRIMARY KEY,
+    tipo VARCHAR(50) NOT NULL,
+    fecha_inicio DATE,
+    fecha_fin DATE,
+    datos JSONB,
+    creado_en TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_reportes_cache_tipo ON reportes_cache(tipo);
+
+-- =========================================================================
+-- INSERCION DE DATOS DE PRUEBA
+-- =========================================================================
+
+-- -------------------------------------------------------------------------
+-- ROLES
+-- -------------------------------------------------------------------------
+
+INSERT INTO roles (nombre, descripcion, activo) VALUES
+('ADMIN', 'Administrador general del sistema. Acceso completo a todas las funcionalidades.', true),
+('RECEPCIONISTA', 'Recepcionista. Gestion de socios, registro de ingresos y atencion al cliente.', true),
+('ENTRENADOR', 'Entrenador. Consulta de socios, horarios y reportes basicos.', true);
+
+-- -------------------------------------------------------------------------
+-- USUARIOS
+-- -------------------------------------------------------------------------
+
+-- Password: metamorfosis-2026 (BCrypt hash)
+INSERT INTO usuarios (nombre, email, password_hash, rol_id, activo, turno) VALUES
+('Admin Metamorfosis', 'admin@metamorfosis.local', '$2a$10$WzJcYKJzN6YxOQm7N0YpROxG6X5V0PcH1Rm3KfG8L2p4S9qWvRbTm', 1, true, '06:00 - 22:00'),
+('Carlos Recepcion', 'recepcion@metamorfosis.local', '$2a$10$WzJcYKJzN6YxOQm7N0YpROxG6X5V0PcH1Rm3KfG8L2p4S9qWvRbTm', 2, true, '06:00 - 14:00'),
+('Laura Entrenadora', 'entrenador@metamorfosis.local', '$2a$10$WzJcYKJzN6YxOQm7N0YpROxG6X5V0PcH1Rm3KfG8L2p4S9qWvRbTm', 3, true, '08:00 - 18:00');
+
+-- -------------------------------------------------------------------------
+-- MEMBRESIAS (PLANES)
+-- -------------------------------------------------------------------------
+
+INSERT INTO membresias (nombre, descripcion, precio, duracion_dias, estado, renovaciones) VALUES
+('Smart Monthly', 'Acceso standard con control diario por RFID.', 29.00, 30, 'Activo', 124),
+('Full Access', 'Acceso total con ventana extendida y prioridad de ingreso.', 49.00, 30, 'Activo', 87),
+('Premium Black', 'Plan premium con alertas VIP y validacion express.', 79.00, 30, 'Activo', 62),
+('Night Pass', 'Ideal para acceso fuera de horas pico con lectura RFID segura.', 24.00, 30, 'Revision', 31),
+('Mensual Basico', 'Plan basico mensual con acceso en horario regular.', 19.00, 30, 'Activo', 45),
+('Trimestral Full', 'Plan trimestral con descuento y acceso completo.', 120.00, 90, 'Activo', 28);
+
+-- -------------------------------------------------------------------------
+-- SOCIOS
+-- -------------------------------------------------------------------------
+
+INSERT INTO socios (nombre, email, telefono, direccion, fecha_nacimiento, genero, documento_identidad, avatar, estado, visitas, ultimo_acceso) VALUES
+('Camila Torres', 'camila.torres@email.com', '555-0101', 'Av. Principal 123, Colonia Centro', '1995-03-15', 'Femenino', 'DNI-001', 'CT', 'Activo', 17, '2026-05-12 06:42:00'),
+('Mateo Rios', 'mateo.rios@email.com', '555-0102', 'Calle Secundaria 456, Colonia Norte', '1998-07-22', 'Masculino', 'DNI-002', 'MR', 'Activo', 11, '2026-05-12 07:05:00'),
+('Valentina Cruz', 'valentina.cruz@email.com', '555-0103', ' Blvd. Reforma 789, Colonia Sur', '2000-11-08', 'Femenino', 'DNI-003', 'VC', 'Vencido', 4, '2026-05-11 20:14:00'),
+('Santiago Vega', 'santiago.vega@email.com', '555-0104', 'Callejon 321, Colonia Oriente', '1992-05-30', 'Masculino', 'DNI-004', 'SV', 'Activo', 23, '2026-05-12 08:10:00'),
+('Lucia Herrera', 'lucia.herrera@email.com', '555-0105', 'Av. Central 654, Colonia Poniente', '1997-09-14', 'Femenino', 'DNI-005', 'LH', 'Suspendido', 0, '2026-05-08 18:23:00'),
+('Diego Navarro', 'diego.navarro@email.com', '555-0106', 'Calle 5 de Mayo 987, Colonia Juarez', '1993-12-01', 'Masculino', 'DNI-006', 'DN', 'Activo', 9, '2026-05-12 05:58:00'),
+('Fernanda Luna', 'fernanda.luna@email.com', '555-0107', 'Av. Insurgentes 147, Colonia Roma', '1996-04-18', 'Femenino', 'DNI-007', 'FL', 'Activo', 31, '2026-05-12 09:30:00'),
+('Andres Castillo', 'andres.castillo@email.com', '555-0108', 'Calle 16 de Septiembre 258, Colonia Del Valle', '1990-08-25', 'Masculino', 'DNI-008', 'AC', 'Vencido', 2, '2026-04-30 18:45:00'),
+('Mariana Rojas', 'mariana.rojas@email.com', '555-0109', 'Av. Universidad 369, Colonia Escandon', '1994-01-12', 'Femenino', 'DNI-009', 'MR', 'Activo', 15, '2026-05-11 07:20:00'),
+('Jose Luis Mendoza', 'joseluis.mendoza@email.com', '555-0110', 'Calle Hidalgo 741, Colonia Centro', '1988-06-05', 'Masculino', 'DNI-010', 'JM', 'Suspendido', 6, '2026-05-07 16:50:00');
+
+-- -------------------------------------------------------------------------
+-- TARJETAS RFID
+-- -------------------------------------------------------------------------
+
+INSERT INTO tarjetas_rfid (uid, codigo, socio_id, activa, asignada_en) VALUES
+('A1:B2:C3:D4:E5:F6:01', 'RF-483920', 1, true, '2026-01-15 10:00:00'),
+('A1:B2:C3:D4:E5:F6:02', 'RF-294183', 2, true, '2026-01-20 11:30:00'),
+('A1:B2:C3:D4:E5:F6:03', 'RF-775102', 3, true, '2026-02-01 09:15:00'),
+('A1:B2:C3:D4:E5:F6:04', 'RF-550621', 4, true, '2026-01-10 14:00:00'),
+('A1:B2:C3:D4:E5:F6:05', 'RF-110348', 5, true, '2026-01-25 08:45:00'),
+('A1:B2:C3:D4:E5:F6:06', 'RF-908431', 6, true, '2026-02-10 16:30:00'),
+('A1:B2:C3:D4:E5:F6:07', 'RF-776245', 7, true, '2026-01-05 12:00:00'),
+('A1:B2:C3:D4:E5:F6:08', 'RF-663189', 8, true, '2026-02-20 10:30:00'),
+('A1:B2:C3:D4:E5:F6:09', 'RF-554012', 9, true, '2026-03-01 09:00:00'),
+('A1:B2:C3:D4:E5:F6:10', 'RF-441378', 10, true, '2026-03-15 11:00:00');
+
+-- -------------------------------------------------------------------------
+-- SOCIO_MEMBRESIA (asignaciones)
+-- -------------------------------------------------------------------------
+
+INSERT INTO socio_membresia (socio_id, membresia_id, fecha_inicio, fecha_fin, estado) VALUES
+(1, 3, '2026-05-01', '2026-05-31', 'Activa'),
+(2, 2, '2026-05-01', '2026-05-31', 'Activa'),
+(3, 1, '2026-04-05', '2026-05-05', 'Vencida'),
+(4, 2, '2026-04-12', '2026-07-11', 'Activa'),
+(5, 3, '2026-05-01', '2026-05-31', 'Activa'),
+(6, 4, '2026-04-26', '2026-05-26', 'Activa'),
+(7, 1, '2026-04-18', '2026-05-18', 'Activa'),
+(8, 1, '2026-03-30', '2026-04-29', 'Vencida'),
+(9, 2, '2026-05-01', '2026-05-31', 'Activa'),
+(10, 3, '2026-04-07', '2026-05-07', 'Vencida');
+
+-- Additional historical assignments
+INSERT INTO socio_membresia (socio_id, membresia_id, fecha_inicio, fecha_fin, estado) VALUES
+(1, 1, '2026-04-01', '2026-04-30', 'Vencida'),
+(2, 1, '2026-04-01', '2026-04-30', 'Vencida'),
+(4, 1, '2026-03-12', '2026-04-11', 'Vencida'),
+(7, 5, '2026-03-18', '2026-04-17', 'Vencida'),
+(9, 1, '2026-04-01', '2026-04-30', 'Vencida');
+
+-- -------------------------------------------------------------------------
+-- PAGOS
+-- -------------------------------------------------------------------------
+
+INSERT INTO pagos (socio_id, socio_membresia_id, monto, metodo_pago, fecha_pago, referencia, estado) VALUES
+(1, 1, 79.00, 'Tarjeta', '2026-05-01', 'PAG-2026-0001', 'Completado'),
+(2, 2, 49.00, 'Efectivo', '2026-05-01', 'PAG-2026-0002', 'Completado'),
+(3, 3, 29.00, 'Transferencia', '2026-04-05', 'PAG-2026-0003', 'Completado'),
+(4, 4, 49.00, 'Tarjeta', '2026-04-12', 'PAG-2026-0004', 'Completado'),
+(5, 5, 79.00, 'Efectivo', '2026-05-01', 'PAG-2026-0005', 'Pendiente'),
+(6, 6, 24.00, 'Tarjeta', '2026-04-26', 'PAG-2026-0006', 'Completado'),
+(7, 7, 29.00, 'Efectivo', '2026-04-18', 'PAG-2026-0007', 'Completado'),
+(8, 8, 29.00, 'Transferencia', '2026-03-30', 'PAG-2026-0008', 'Completado'),
+(9, 9, 49.00, 'Tarjeta', '2026-05-01', 'PAG-2026-0009', 'Completado'),
+(10, 10, 79.00, 'Efectivo', '2026-04-07', 'PAG-2026-0010', 'Completado');
+
+-- Additional historical payments
+INSERT INTO pagos (socio_id, socio_membresia_id, monto, metodo_pago, fecha_pago, referencia, estado) VALUES
+(1, 11, 29.00, 'Tarjeta', '2026-04-01', 'PAG-2026-0011', 'Completado'),
+(2, 12, 29.00, 'Efectivo', '2026-04-01', 'PAG-2026-0012', 'Completado'),
+(4, 13, 29.00, 'Tarjeta', '2026-03-12', 'PAG-2026-0013', 'Completado'),
+(7, 14, 19.00, 'Efectivo', '2026-03-18', 'PAG-2026-0014', 'Completado'),
+(9, 15, 29.00, 'Transferencia', '2026-04-01', 'PAG-2026-0015', 'Completado');
+
+-- -------------------------------------------------------------------------
+-- ASISTENCIAS
+-- -------------------------------------------------------------------------
+
+INSERT INTO asistencias (socio_id, tarjeta_rfid_id, fecha, hora_ingreso, resultado, motivo) VALUES
+(1, 1, '2026-05-12', '06:42:11', 'Permitido', 'Membresia validada correctamente.'),
+(3, 3, '2026-05-12', '06:51:03', 'Denegado', 'Membresia no apta para ingreso.'),
+(2, 2, '2026-05-12', '07:05:48', 'Permitido', 'Membresia validada correctamente.'),
+(4, 4, '2026-05-12', '08:10:15', 'Permitido', 'Membresia validada correctamente.'),
+(5, 5, '2026-05-11', '18:23:59', 'Denegado', 'Membresia suspendida.'),
+(6, 6, '2026-05-11', '20:02:11', 'Permitido', 'Membresia validada correctamente.'),
+(1, 1, '2026-05-10', '06:37:20', 'Permitido', 'Membresia validada correctamente.'),
+(5, 5, '2026-05-09', '19:11:45', 'Denegado', 'Membresia suspendida.'),
+(7, 7, '2026-05-12', '09:30:00', 'Permitido', 'Membresia validada correctamente.'),
+(9, 9, '2026-05-11', '07:20:00', 'Permitido', 'Membresia validada correctamente.'),
+(1, 1, '2026-05-11', '06:30:00', 'Permitido', 'Membresia validada correctamente.'),
+(2, 2, '2026-05-11', '07:10:00', 'Permitido', 'Membresia validada correctamente.'),
+(4, 4, '2026-05-11', '08:05:00', 'Permitido', 'Membresia validada correctamente.'),
+(6, 6, '2026-05-10', '19:30:00', 'Permitido', 'Membresia validada correctamente.'),
+(7, 7, '2026-05-10', '09:15:00', 'Permitido', 'Membresia validada correctamente.'),
+(9, 9, '2026-05-10', '07:30:00', 'Permitido', 'Membresia validada correctamente.'),
+(1, 1, '2026-05-09', '06:45:00', 'Permitido', 'Membresia validada correctamente.'),
+(2, 2, '2026-05-09', '07:00:00', 'Permitido', 'Membresia validada correctamente.'),
+(3, 3, '2026-05-09', '17:30:00', 'Denegado', 'Membresia vencida.'),
+(4, 4, '2026-05-09', '08:15:00', 'Permitido', 'Membresia validada correctamente.'),
+(7, 7, '2026-05-09', '09:45:00', 'Permitido', 'Membresia validada correctamente.'),
+(8, 8, '2026-05-08', '10:00:00', 'Denegado', 'Membresia vencida.'),
+(10, 10, '2026-05-07', '16:50:00', 'Denegado', 'Membresia vencida.');
+
+-- -------------------------------------------------------------------------
+-- CONFIGURACION
+-- -------------------------------------------------------------------------
+
+INSERT INTO configuracion (clave, valor, descripcion) VALUES
+('readerMode', 'Auto Scan', 'Modo de operacion del lector RFID'),
+('soundEnabled', 'true', 'Sonido de validacion activado/desactivado'),
+('autoRefresh', 'true', 'Actualizacion automatica de la interfaz'),
+('tabletView', 'true', 'Modo tablet optimizado'),
+('rfidPort', 'COM-AX7', 'Puerto principal del lector RFID'),
+('rfidBaudRate', '115200', 'Velocidad de transmision del lector RFID');
+
+-- -------------------------------------------------------------------------
+-- BITACORA
+-- -------------------------------------------------------------------------
+
+INSERT INTO bitacora (usuario_id, accion, entidad, entidad_id, detalle, direccion_ip) VALUES
+(1, 'INICIO_SESION', 'usuarios', 1, 'Inicio de sesion exitoso', '192.168.1.10'),
+(1, 'CREAR_SOCIO', 'socios', 1, 'Registro de nuevo socio: Camila Torres', '192.168.1.10'),
+(1, 'ASIGNAR_RFID', 'tarjetas_rfid', 1, 'Asignacion de tarjeta RFID RF-483920 a socio Camila Torres', '192.168.1.10'),
+(1, 'REGISTRAR_PAGO', 'pagos', 1, 'Registro de pago $79.00 - Premium Black - Camila Torres', '192.168.1.10'),
+(2, 'INICIO_SESION', 'usuarios', 2, 'Inicio de sesion exitoso', '192.168.1.20'),
+(2, 'LECTURA_RFID', 'asistencias', 1, 'Lectura RFID RF-483920 - Acceso Permitido', '192.168.1.20');
+
+-- =========================================================================
+-- VISTAS UTILES
+-- =========================================================================
+
+-- Vista: socios_activos
+CREATE OR REPLACE VIEW v_socios_activos AS
+SELECT
+    s.id,
+    s.nombre,
+    s.email,
+    s.telefono,
+    s.avatar,
+    s.estado,
+    s.visitas,
+    s.ultimo_acceso,
+    t.codigo AS rfid,
+    m.nombre AS membresia,
+    sm.fecha_inicio,
+    sm.fecha_fin,
+    CASE
+        WHEN sm.fecha_fin < CURRENT_DATE THEN 'Vencido'
+        ELSE sm.estado
+    END AS estado_membresia
+FROM socios s
+LEFT JOIN tarjetas_rfid t ON t.socio_id = s.id
+LEFT JOIN socio_membresia sm ON sm.socio_id = s.id AND sm.estado = 'Activa'
+LEFT JOIN membresias m ON m.id = sm.membresia_id;
+
+-- Vista: ingresos_mensuales
+CREATE OR REPLACE VIEW v_ingresos_mensuales AS
+SELECT
+    DATE_TRUNC('month', fecha_pago) AS mes,
+    COUNT(*) AS total_pagos,
+    SUM(monto) AS total_ingresos,
+    AVG(monto) AS promedio_pago
+FROM pagos
+WHERE estado = 'Completado'
+GROUP BY DATE_TRUNC('month', fecha_pago)
+ORDER BY mes DESC;
+
+-- Vista: asistencias_diarias
+CREATE OR REPLACE VIEW v_asistencias_diarias AS
+SELECT
+    fecha,
+    COUNT(*) AS total_asistencias,
+    COUNT(*) FILTER (WHERE resultado = 'Permitido') AS permitidos,
+    COUNT(*) FILTER (WHERE resultado = 'Denegado') AS denegados
+FROM asistencias
+GROUP BY fecha
+ORDER BY fecha DESC;
+
+-- Vista: socios_inactivos
+CREATE OR REPLACE VIEW v_socios_inactivos AS
+SELECT
+    s.id,
+    s.nombre,
+    s.email,
+    s.telefono,
+    s.ultimo_acceso,
+    s.visitas,
+    CASE
+        WHEN s.ultimo_acceso IS NULL THEN 'Sin registro'
+        WHEN s.ultimo_acceso < NOW() - INTERVAL '7 days' THEN 'Inactivo (>7 dias)'
+        WHEN s.ultimo_acceso < NOW() - INTERVAL '30 days' THEN 'Inactivo (>30 dias)'
+        ELSE 'Activo'
+    END AS nivel_inactividad
+FROM socios s
+WHERE s.estado = 'Activo'
+ORDER BY s.ultimo_acceso ASC;
+
+-- =========================================================================
+-- FUNCIONES Y TRIGGERS
+-- =========================================================================
+
+-- Trigger: actualizar ultimo_acceso y visitas del socio al registrar asistencia
+CREATE OR REPLACE FUNCTION fn_actualizar_socio_asistencia()
+RETURNS TRIGGER AS $$
+BEGIN
+    UPDATE socios
+    SET
+        ultimo_acceso = (NEW.fecha || ' ' || NEW.hora_ingreso)::TIMESTAMP,
+        visitas = visitas + 1
+    WHERE id = NEW.socio_id;
+
+    IF NEW.resultado = 'Denegado' AND NEW.motivo LIKE '%vencida%' THEN
+        UPDATE socios
+        SET estado = 'Vencido'
+        WHERE id = NEW.socio_id AND estado = 'Activo';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE TRIGGER trg_actualizar_socio_asistencia
+    AFTER INSERT ON asistencias
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_actualizar_socio_asistencia();
+
+-- Trigger: registrar en bitacora cuando se actualicen socios
+CREATE OR REPLACE FUNCTION fn_bitacora_socio()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        INSERT INTO bitacora (usuario_id, accion, entidad, entidad_id, detalle)
+        VALUES (1, 'ACTUALIZAR_SOCIO', 'socios', NEW.id,
+                'Socio actualizado: ' || NEW.nombre);
+    ELSIF TG_OP = 'DELETE' THEN
+        INSERT INTO bitacora (usuario_id, accion, entidad, entidad_id, detalle)
+        VALUES (1, 'ELIMINAR_SOCIO', 'socios', OLD.id,
+                'Socio eliminado: ' || OLD.nombre);
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE TRIGGER trg_bitacora_socio
+    AFTER UPDATE OR DELETE ON socios
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_bitacora_socio();
+
+-- =========================================================================
+-- FIN DEL SCRIPT
+-- =========================================================================

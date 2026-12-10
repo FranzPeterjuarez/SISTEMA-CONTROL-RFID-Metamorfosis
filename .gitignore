@@ -1,0 +1,15 @@
+# --- Java / Gradle ---
+/build/
+.gradle/
+.idea/
+*.class
+
+# --- Node / Vite ---
+node_modules/
+dist/
+npm-debug.log*
+
+# --- Sistema operativo / editor ---
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,74 @@
+============================================================
+  METAMORFOSIS CONTROL - INSTRUCCIONES DE INSTALACION
+============================================================
+
+PRERREQUISITOS:
+- PostgreSQL 18 instalado y corriendo
+- JDK 17 instalado (C:\Program Files\Eclipse Adoptium\jdk-17.0.19.10-hotspot)
+- Node.js instalado (para el frontend)
+
+============================================================
+PASO 1 - CREAR BASE DE DATOS (1 vez solamente)
+============================================================
+
+1. Abre "cmd" como ADMINISTRADOR:
+   - Presiona Windows + R
+   - Escribe "cmd"
+   - Presiona Ctrl + Shift + Enter
+
+2. En la terminal ejecuta:
+   cd C:\Users\pc\Desktop\metamorfosis
+
+3. Ejecuta el script de configuracion:
+   setup-all.bat
+
+Esto hara automaticamente:
+- Configurar PostgreSQL para conexion local sin password
+- Reiniciar PostgreSQL
+- Crear la base de datos metamorfosis_db
+- Insertar datos de prueba
+- Compilar el backend
+
+============================================================
+PASO 2 - INICIAR EL BACKEND
+============================================================
+
+Despues del setup, abre OTRA terminal (sin admin) y ejecuta:
+
+   cd C:\Users\pc\Desktop\metamorfosis
+   start-backend.bat
+
+O directamente:
+
+   cd C:\Users\pc\Desktop\metamorfosis\back-meta
+   gradlew.bat bootRun
+
+El backend iniciara en: http://localhost:8777
+
+============================================================
+PASO 3 - INICIAR EL FRONTEND
+============================================================
+
+Otra terminal:
+
+   cd C:\Users\pc\Desktop\metamorfosis\front_metamorfosis
+   npm install
+   npm run dev
+
+El frontend iniciara en: http://localhost:5173
+
+============================================================
+CREDENCIALES DE ACCESO
+============================================================
+Email:    admin@metamorfosis.local
+Password: metamorfosis-2026
+
+============================================================
+NOTAS
+============================================================
+- Si el login falla (por el hash BCrypt), ejecuta:
+  cd back-meta
+  gradlew.bat bootRun
+
+- El backend funciona con datos mock si no encuentra la BD
+- Si solo quieres probar el frontend, no necesitas el backend
